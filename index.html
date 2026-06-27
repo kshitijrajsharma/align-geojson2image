@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="strict-origin-when-cross-origin" />
+<title>GeoJSON Aligner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --hot-red: #d73f3f; --hot-red-dark: #bf2f2f; --hot-red-soft: #fdecec;
+    --ink: #1f2329; --muted: #6b7280; --line: #e7e9ed;
+    --radius: 12px; --shadow: 0 8px 30px rgba(20,23,28,.14);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: "Barlow", system-ui, sans-serif; color: var(--ink); }
+  #map { position: absolute; inset: 0; background: #eceff3; }
+
+  .panel {
+    position: absolute; top: 16px; left: 16px; z-index: 1000; width: 304px;
+    background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
+  }
+
+  .brand { display: flex; align-items: center; gap: 11px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .brand .mark { width: 34px; height: 34px; border-radius: 9px; background: var(--hot-red); display: grid; place-items: center; flex: none; }
+  .brand .mark svg { width: 19px; height: 19px; stroke: #fff; }
+  .brand h1 { font-size: 15px; margin: 0; font-weight: 700; line-height: 1.2; color: var(--ink); }
+  .brand p { font-size: 11px; margin: 2px 0 0; color: var(--muted); font-weight: 400; }
+
+  .body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .field { display: flex; flex-direction: column; gap: 7px; }
+  .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+
+  input[type=text] {
+    width: 100%; padding: 9px 11px; font-size: 13px; font-family: inherit; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; background: #fbfbfc; outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  input[type=text]:focus { border-color: var(--hot-red); box-shadow: 0 0 0 3px var(--hot-red-soft); background: #fff; }
+
+  .row { display: flex; gap: 8px; }
+  .check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; }
+  .check input { accent-color: var(--hot-red); width: 15px; height: 15px; }
+
+  button {
+    flex: 1; padding: 10px 12px; font-size: 13px; font-weight: 600; font-family: inherit;
+    border: 1px solid var(--hot-red); background: var(--hot-red); color: #fff;
+    border-radius: 8px; cursor: pointer; transition: background .15s, box-shadow .15s, transform .05s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:hover:not(:disabled) { background: var(--hot-red-dark); border-color: var(--hot-red-dark); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button.ghost { background: #fff; color: var(--hot-red); }
+  button.ghost:hover:not(:disabled) { background: var(--hot-red-soft); }
+  button.active { background: var(--hot-red-dark); border-color: var(--hot-red-dark); color: #fff; box-shadow: 0 0 0 3px var(--hot-red-soft); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button svg { width: 15px; height: 15px; }
+
+  .drop {
+    border: 2px dashed var(--line); border-radius: 10px; padding: 18px 12px; text-align: center;
+    font-size: 12px; color: var(--muted); cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+  }
+  .drop svg { width: 22px; height: 22px; stroke: var(--muted); transition: stroke .15s; }
+  .drop:hover { border-color: var(--hot-red); color: var(--hot-red); }
+  .drop:hover svg { stroke: var(--hot-red); }
+  .drop.over { border-color: var(--hot-red); background: var(--hot-red-soft); color: var(--hot-red); }
+  .drop.over svg { stroke: var(--hot-red); }
+  .drop b { font-weight: 600; color: var(--ink); }
+
+  .status { font-size: 12px; color: var(--muted); padding: 10px 16px; background: #f7f8fa; border-top: 1px solid var(--line); min-height: 38px; display: flex; align-items: center; gap: 7px; }
+  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #c2c7cf; flex: none; }
+  .status.loading::before { background: #e0a83a; animation: pulse 1s ease-in-out infinite; }
+  .status.ok { color: #1a7f4b; } .status.ok::before { background: #1a7f4b; }
+  .status.err { color: var(--hot-red); } .status.err::before { background: var(--hot-red); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+  .hand #map { cursor: grab; }
+  .hand.grabbing #map { cursor: grabbing; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="brand">
+    <div class="mark">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 21s-7-6.4-7-11a7 7 0 0 1 14 0c0 4.6-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" />
+      </svg>
+    </div>
+    <div>
+      <h1>GeoJSON Aligner</h1>
+      <p>Shift a GeoJSON to fit imagery, then download</p>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="field">
+      <span class="lbl">Imagery (TMS / XYZ)</span>
+      <input id="tms" type="text" placeholder="https://.../{z}/{x}/{y}.png" />
+      <label class="check"><input id="flipY" type="checkbox" /> Flip&nbsp;Y (TMS)</label>
+    </div>
+
+    <div class="field">
+      <span class="lbl">GeoJSON</span>
+      <div id="drop" class="drop">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5-5 5 5" /><path d="M12 5v12" />
+        </svg>
+        <span><b>Drop a .geojson</b> here, or click to choose</span>
+      </div>
+      <input id="file" type="file" accept=".geojson,.json,application/geo+json" hidden />
+    </div>
+
+    <button id="load" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      Load
+    </button>
+
+    <div class="field">
+      <span class="lbl">Align</span>
+      <div class="row">
+        <button id="hand" class="ghost" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0-2 2v0a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 11l1-1a2 2 0 0 1 3 3l-4 4a6 6 0 0 1-5 3H9a6 6 0 0 1-6-6"/></svg>
+          Move
+        </button>
+        <button id="reset" class="ghost" disabled>Reset</button>
+      </div>
+      <button id="save" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+        Save GeoJSON
+      </button>
+    </div>
+  </div>
+
+  <div id="status" class="status">Load imagery and drop a GeoJSON to begin.</div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map("map", { maxZoom: 22, zoomControl: false }).setView([0, 0], 2);
+L.control.zoom({ position: "topright" }).addTo(map);
+const base = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  maxZoom: 20, subdomains: "abcd",
+  attribution: "© OpenStreetMap contributors © CARTO",
+  referrerPolicy: "strict-origin-when-cross-origin"
+}).addTo(map);
+
+let imagery = null;
+let original = null;
+let layer = null;
+let offset = { x: 0, y: 0 };  // shift in degrees (lng, lat)
+let pendingGeo = null;
+let handOn = false, dragging = false, startLatLng = null, liveDelta = null, pending = false;
+
+const $ = (id) => document.getElementById(id);
+const status = (t, kind) => { const el = $("status"); el.textContent = t; el.className = "status" + (kind ? " " + kind : ""); };
+
+function translate(gj, dx, dy) {
+  const clone = JSON.parse(JSON.stringify(gj));
+  const shift = (c) => (typeof c[0] === "number" ? [c[0] + dx, c[1] + dy] : c.map(shift));
+  const walk = (g) => {
+    if (!g) return;
+    if (g.type === "GeometryCollection") g.geometries.forEach(walk);
+    else if (g.coordinates) g.coordinates = shift(g.coordinates);
+  };
+  if (clone.type === "FeatureCollection") clone.features.forEach((f) => walk(f.geometry));
+  else if (clone.type === "Feature") walk(clone.geometry);
+  else walk(clone);
+  return clone;
+}
+
+function render(live) {
+  if (!original) return;
+  const dx = offset.x + (live ? live.x : 0);
+  const dy = offset.y + (live ? live.y : 0);
+  if (layer) layer.remove();
+  layer = L.geoJSON(translate(original, dx, dy), {
+    style: { color: "#d73f3f", weight: 2, fillOpacity: 0.1 },
+    pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5, color: "#d73f3f", fillOpacity: 0.6 })
+  }).addTo(map);
+}
+
+function readout() {
+  const lat = map.getCenter().lat;
+  const mx = offset.x * 111320 * Math.cos((lat * Math.PI) / 180);
+  const my = offset.y * 111320;
+  status(`Offset: ${mx.toFixed(1)} m E, ${my.toFixed(1)} m N`);
+}
+
+function updateLoad() {
+  $("load").disabled = !(pendingGeo && $("tms").value.trim());
+}
+
+function stageGeoJSON(file) {
+  file.text().then((text) => {
+    try {
+      pendingGeo = JSON.parse(text);
+    } catch (e) {
+      status("Invalid JSON: " + e.message, "err");
+      return;
+    }
+    $("drop").innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/></svg>' +
+      "<span><b>" + file.name + "</b> ready, click to replace</span>";
+    updateLoad();
+    status("GeoJSON ready. Add an imagery URL, then Load.");
+  });
+}
+
+function loadImagery() {
+  if (imagery) imagery.remove();
+  const btn = $("load");
+  let okCount = 0, settled = false;
+  btn.disabled = true;
+  btn.textContent = "Loading…";
+  status("Loading imagery…", "loading");
+  imagery = L.tileLayer($("tms").value.trim(), {
+    maxZoom: 22, tms: $("flipY").checked, attribution: "Imagery",
+    referrerPolicy: "strict-origin-when-cross-origin"
+  });
+  imagery.on("tileload", () => okCount++);
+  imagery.on("load", () => {            // Leaflet fires this once tiles settle, including errored ones
+    if (settled) return;
+    settled = true;
+    btn.textContent = "Load";
+    updateLoad();
+    if (okCount > 0) status("Imagery loaded.", "ok");
+    else status("Imagery failed to load. Check the URL and Flip Y.", "err");
+  });
+  imagery.addTo(map);
+}
+
+$("load").onclick = () => {
+  if (!pendingGeo || !$("tms").value.trim()) return;
+  original = pendingGeo;
+  offset = { x: 0, y: 0 };
+  render();
+  map.fitBounds(layer.getBounds(), { padding: [40, 40] });
+  ["hand", "reset", "save"].forEach((id) => ($(id).disabled = false));
+  loadImagery();
+};
+$("tms").addEventListener("input", updateLoad);
+$("tms").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("load").disabled) $("load").click(); });
+
+$("drop").onclick = () => $("file").click();
+$("file").onchange = (e) => e.target.files[0] && stageGeoJSON(e.target.files[0]);
+const drop = $("drop");
+["dragenter", "dragover"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); })
+);
+["dragleave", "drop"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); })
+);
+drop.addEventListener("drop", (e) => {
+  const f = e.dataTransfer.files[0];
+  if (f) stageGeoJSON(f);
+});
+
+$("hand").onclick = function () {
+  handOn = !handOn;
+  this.classList.toggle("active", handOn);
+  document.body.classList.toggle("hand", handOn);
+  handOn ? map.dragging.disable() : map.dragging.enable();
+  status(handOn ? "Move on: drag the GeoJSON. Arrow keys nudge." : "Move off.");
+};
+
+map.on("mousedown", (e) => {
+  if (!handOn || !original) return;
+  dragging = true;
+  startLatLng = e.latlng;
+  document.body.classList.add("grabbing");
+});
+map.on("mousemove", (e) => {
+  if (!handOn || !dragging) return;
+  liveDelta = { x: e.latlng.lng - startLatLng.lng, y: e.latlng.lat - startLatLng.lat };
+  if (!pending) {
+    pending = true;
+    requestAnimationFrame(() => { pending = false; render(liveDelta); });
+  }
+});
+map.on("mouseup", () => {
+  if (!dragging) return;
+  dragging = false;
+  document.body.classList.remove("grabbing");
+  if (liveDelta) { offset.x += liveDelta.x; offset.y += liveDelta.y; liveDelta = null; }
+  render();
+  readout();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!handOn || !original) return;
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const onePx = map.containerPointToLatLng([1, 0]).lng - map.containerPointToLatLng([0, 0]).lng;
+  offset.x += d[0] * onePx;
+  offset.y += d[1] * onePx;
+  render();
+  readout();
+});
+
+$("reset").onclick = () => { offset = { x: 0, y: 0 }; render(); readout(); };
+
+$("save").onclick = () => {
+  if (!original) return;
+  const out = translate(original, offset.x, offset.y);
+  const blob = new Blob([JSON.stringify(out)], { type: "application/geo+json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "aligned.geojson";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>
